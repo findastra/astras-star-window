@@ -37,7 +37,12 @@ h1{margin:0 0 12px;font-size:24px;letter-spacing:-.02em;text-align:center}
 body.embed h1,body.embed .foot{display:none}
 .star{position:relative;border-radius:18px;background:transparent;border:1px solid transparent;overflow:hidden;user-select:none;touch-action:pan-y}
 .star canvas{display:block;width:100%}
-.star .view{position:absolute;display:block;cursor:pointer}
+.star .view{position:absolute;display:block}
+/* Visitors see the star and nothing to change; the editing bits show once GitHub is connected on this device
+   (Astra, 2026-12-12: tapping the star from her profile opened the photo picker and a GitHub key prompt). */
+.editing .star .view{cursor:pointer}
+#app:not(.editing) .thumbs{display:none}
+#app:not(.editing) .connect-line{position:relative;margin-top:calc(14px - var(--below, 40px))}
 .star.placing{touch-action:none;cursor:grab}
 .star.placing.dragging{cursor:grabbing}
 .star.placing .view,.star:not(.placing) canvas{visibility:hidden}
@@ -96,7 +101,7 @@ dialog .small{font-size:12px;color:var(--muted);margin:6px 0 0}
 <main id="app">
   <h1>Astra's Window Star</h1>
 
-  <div class="star" id="star" tabindex="0" role="application" aria-label="The star. With a photo in it: drag to move it, arrow keys nudge it, plus and minus zoom.">
+  <div class="star" id="star">
     <canvas id="canvas"></canvas>
     <img class="view" id="view" alt="Astra's Window Star with its pictures">
     <p class="empty-hint" id="empty-hint" hidden>Tap + to add a photo</p>
@@ -121,7 +126,7 @@ dialog .small{font-size:12px;color:var(--muted);margin:6px 0 0}
 </main>
 
 <dialog id="connect" aria-labelledby="connect-h">
-  <h2 id="connect-h">Connect GitHub (once on this device)</h2>
+  <h2 id="connect-h">Edit the star: connect GitHub (once on this device)</h2>
   <ol>
     <li><a class="btn primary go" target="_blank" rel="noopener noreferrer" href="https://github.com/settings/personal-access-tokens/new?name=astras-star-window&amp;description=Saves+Astra%27s+Window+Star&amp;target_name=findastra&amp;expires_in=366&amp;contents=write">Make a key on GitHub ↗</a>
       <p class="small">There, choose <b>Only select repositories</b> → <b>astras-star-window</b>, then <b>Generate token</b> and copy it.</p></li>
@@ -252,7 +257,7 @@ async function useKey(candidate) {
   try { await gh(''); return true; } catch (e) { key = null; status(problem(e), 'bad'); return false; }
 }
 function openConnect() { const d = $('#connect'); if (!d.open) d.showModal(); setTimeout(() => $('#key').focus(), 50); }
-$('#connect-close').onclick = () => { $('#connect').close(); const waiting = pendingSave; pendingSave = null; render(); if (waiting) status('Not saved yet. Connect GitHub to save it.'); };
+$('#connect-close').onclick = () => { $('#connect').close(); pendingSave = null; render(); };
 $('#connect-go').onclick = async () => {
   const v = $('#key').value.trim();
   if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(v)) { $('#key').setCustomValidity('A GitHub key starts with github_pat_'); $('#key').reportValidity(); return; }
@@ -260,9 +265,9 @@ $('#connect-go').onclick = async () => {
   if (!(await useKey(v))) return;
   store.set(KEY_STORE, v); $('#key').value = ''; $('#connect').close();
   const waiting = pendingSave; pendingSave = null;
-  if (waiting) await save(waiting); else { status('Connected. Changes save by themselves.', 'good'); render(); }
+  if (waiting) await save(waiting); else { status('Connected. Tap the star or + to add a photo; changes save by themselves.', 'good'); render(); }
 };
-function disconnect() { store.del(KEY_STORE); key = null; render(); status('Disconnected on this device.'); }
+function disconnect() { store.del(KEY_STORE); key = null; if (photo) stopPlacing(); render(); status('Disconnected on this device.'); }
 
 // ---------- loading what is live ----------
 async function load() {
@@ -334,7 +339,7 @@ const lift = (e) => { pointers.delete(e.pointerId); if (!pointers.size) box.clas
 box.addEventListener('pointerup', lift); box.addEventListener('pointercancel', lift);
 box.addEventListener('wheel', (e) => { if (!photo) return; e.preventDefault(); setZoom(place.zoom * Math.exp(-e.deltaY * 0.0015), framePoint(e)); }, { passive: false });
 box.addEventListener('keydown', (e) => {
-  if (!photo) { if (e.key === 'Enter' || e.key === ' ') { $('#file').click(); e.preventDefault(); } return; }
+  if (!photo) { if (editing() && (e.key === 'Enter' || e.key === ' ')) { $('#file').click(); e.preventDefault(); } return; }
   const step = e.shiftKey ? 40 : 10, moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
   if (moves[e.key]) { place.x += moves[e.key][0]; place.y += moves[e.key][1]; draw(); e.preventDefault(); }
   else if (e.key === '+' || e.key === '=') { setZoom(place.zoom * 1.08); e.preventDefault(); }
@@ -344,8 +349,10 @@ box.addEventListener('keydown', (e) => {
 $('#zoom').addEventListener('input', (e) => setZoom(zoomMin * (zoomMax / zoomMin) ** (e.target.value / 1000)));
 new ResizeObserver(draw).observe(box);
 
+// Editing is for a device with GitHub connected; everyone else just sees the star.
+const editing = () => !!key;
 // A photo goes straight into the star: tap the star or +, drop it on the star, or paste it.
-$('#view').addEventListener('click', () => { if (data.pictures.length < MAX) $('#file').click(); else toast(`The star holds ${MAX} pictures. Take one out first (×).`); });
+$('#view').addEventListener('click', () => { if (!editing()) return; if (data.pictures.length < MAX) $('#file').click(); else toast(`The star holds ${MAX} pictures. Take one out first (×).`); });
 async function usePhoto(blob, name) {
   if (data.pictures.length >= MAX) { toast(`The star holds ${MAX} pictures. Take one out first (×).`); return; }
   if (!blob || !/^image\//.test(blob.type)) { toast('That is not a picture. Choose a PNG, JPG or WebP.'); return; }
@@ -365,10 +372,10 @@ function stopPlacing() {
   status(''); draw(); render();
 }
 $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) usePhoto(f, f.name); });
-box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('over'); });
+box.addEventListener('dragover', (e) => { if (!editing()) return; e.preventDefault(); box.classList.add('over'); });
 box.addEventListener('dragleave', () => box.classList.remove('over'));
-box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) usePhoto(f, f.name); });
-document.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) usePhoto(f, f.name || 'pasted photo'); });
+box.addEventListener('drop', (e) => { if (!editing()) return; e.preventDefault(); box.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) usePhoto(f, f.name); });
+document.addEventListener('paste', (e) => { if (!editing()) return; const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) usePhoto(f, f.name || 'pasted photo'); });
 $('#cancel').onclick = stopPlacing;
 
 $('#capture').onclick = async () => {
@@ -411,6 +418,10 @@ function preview() {
   $('#view').src = viewUrl;
 }
 function render() {
+  const on = editing();
+  $('#app').classList.toggle('editing', on);
+  if (on) Object.entries({ tabindex: '0', role: 'application', 'aria-label': 'The star. Tap it to add a photo. With a photo in it: drag to move it, arrow keys nudge it, plus and minus zoom.' }).forEach(([k, v]) => box.setAttribute(k, v));
+  else ['tabindex', 'role', 'aria-label'].forEach((k) => box.removeAttribute(k));
   const list = $('#thumbs'); list.textContent = '';
   const colors = document.createElement('li'); colors.className = 'colors';
   neonPair().forEach((c, i) => {
@@ -437,15 +448,16 @@ function render() {
   const plus = document.createElement('button'); plus.type = 'button'; plus.className = 'add'; plus.textContent = '+'; plus.setAttribute('aria-label', 'Add a photo');
   plus.onclick = () => $('#file').click(); add.append(plus);
   if (data.pictures.length < MAX) list.append(add);
-  $('#empty-hint').hidden = data.pictures.length > 0 || !!photo;
+  $('#empty-hint').hidden = data.pictures.length > 0 || !!photo || !on;
   preview();
   const line = $('#connect-line'); line.textContent = '';
   if (key) {
     line.append('Saves to GitHub by itself · ');
     const d = document.createElement('button'); d.type = 'button'; d.className = 'link'; d.textContent = 'Disconnect'; d.onclick = disconnect; line.append(d);
   } else {
-    const c = document.createElement('button'); c.type = 'button'; c.className = 'link'; c.textContent = 'Connect GitHub'; c.onclick = openConnect;
-    line.append(c, ' to save changes');
+    // Astra's way in: Edit asks for her GitHub key (once per device), then the editing bits appear.
+    const c = document.createElement('button'); c.type = 'button'; c.className = 'link'; c.textContent = 'Edit'; c.onclick = openConnect;
+    line.append(c);
   }
   tellHeight();
 }
